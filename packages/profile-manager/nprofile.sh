@@ -4,6 +4,7 @@ set -euo pipefail
 
 BUILD_DIR=@buildDir@
 SYSTEM_DIR=@profileDir@
+VERSIONS_DIR="$SYSTEM_DIR/versions"
 GC_ROOT_DIR=/nix/var/nix/gcroots/auto/system
 
 export SSL_CERT_FILE=@sslCertFile@
@@ -17,7 +18,7 @@ Commands:
   provision           Create $GC_ROOT_DIR (needs root), where
                       update registers a GC root for each previous profile
   update              Build the flake and point $SYSTEM_DIR/current at the result
-  clean               Remove every link in $SYSTEM_DIR except current
+  clean               Remove every link in $SYSTEM_DIR/versions/* except current
   rollback [name]     Replace current with the newest other link, or with the
                       link called <name> (e.g. 2026_09_09_12_12_12)
 USAGE
@@ -45,19 +46,17 @@ require_provisioned() {
   fi
 }
 
-root_current() {
-  ln -sfn "$SYSTEM_DIR/current" "$GC_ROOT_DIR/current"
-}
-
 cmd_provision() {
   mkdir -p "$GC_ROOT_DIR"
+  mkdir -p "$VERSIONS_DIR"
   echo "provisioned $GC_ROOT_DIR"
+  echo "provisioned profile directory"
 }
 
 cmd_update() {
   require_provisioned
 
-  mkdir -p "$SYSTEM_DIR"
+  mkdir -p "$VERSIONS_DIR"
   cd "$BUILD_DIR"
 
   nix build '.'
@@ -65,26 +64,24 @@ cmd_update() {
   new_root=$(readlink result)
   echo "new root is: $new_root"
 
-  if [ -e "$SYSTEM_DIR/current" ]; then
-    local timestamp
-    timestamp=$(date '+%Y_%m_%d_%H_%M_%S')
-    cp -d "$SYSTEM_DIR/current" "$SYSTEM_DIR/$timestamp"
-    ln -s "$SYSTEM_DIR/$timestamp" "$GC_ROOT_DIR/"
-  fi
+  local timestamp
+  timestamp=$(date '+%Y_%m_%d_%H_%M_%S')
 
-  ln -sfn "$new_root" "$SYSTEM_DIR/current"
-  root_current
+  ln -sfn "$new_root" "$VERSIONS_DIR/$timestamp"
+  ln -sfn "$VERSIONS_DIR/$timestamp" "$GC_ROOT_DIR/$timestamp"
+  ln -sfn "$new_root" "$SYSTEM_DIR/current.tmp"
+  mv -T "$SYSTEM_DIR/current.tmp" "$SYSTEM_DIR/current"
+  ln -sfn "$SYSTEM_DIR/current" "$GC_ROOT_DIR/current"
 }
 
 cmd_clean() {
   local entry
-  for entry in "$SYSTEM_DIR"/*; do
-    [ "$(basename "$entry")" = current ] && continue
-    if [ -L "$entry" ]; then
+  local current_root
+  current_root=$(readlink "$SYSTEM_DIR/current")
+  for entry in "$VERSIONS_DIR"/*; do
+    if [ "$(readlink "$entry")" != "$current_root" ]; then
       rm -f "$entry"
       echo "removed $entry"
-    elif [ -e "$entry" ]; then
-      echo "skipping $entry: not a link" >&2
     fi
   done
 }
@@ -92,9 +89,10 @@ cmd_clean() {
 # Newest link (by modification time of the link itself) that isn't current.
 latest_link() {
   local name
-  for name in $(ls -1t "$SYSTEM_DIR"); do
-    [ "$name" = current ] && continue
-    if [ -L "$SYSTEM_DIR/$name" ]; then
+  local current_root
+  current_root=$(readlink "$SYSTEM_DIR/current")
+  for name in $(ls -1t "$VERSIONS_DIR"); do
+    if [ "$(readlink "$VERSIONS_DIR/$name")" != "$current_root" ]; then
       echo "$name"
       return 0
     fi
@@ -112,24 +110,23 @@ cmd_rollback() {
         exit 1
         ;;
     esac
-    if [ ! -L "$SYSTEM_DIR/$name" ]; then
-      echo "no such link: $SYSTEM_DIR/$name" >&2
+    if [ ! -L "$VERSIONS_DIR/$name" ]; then
+      echo "no such link: $VERSIONS_DIR/$name" >&2
       exit 1
     fi
   else
     name=$(latest_link) || {
-      echo "nothing to roll back to in $SYSTEM_DIR" >&2
+      echo "nothing to roll back to in $VERSIONS_DIR" >&2
       exit 1
     }
   fi
 
   require_provisioned
 
-  # copy, not move, so the link (and its GC root) stays valid; rm first so cp
-  # -d replaces the link itself instead of writing through it
-  rm -f "$SYSTEM_DIR/current"
-  cp -d "$SYSTEM_DIR/$name" "$SYSTEM_DIR/current"
-  root_current
+  local new_root
+  new_root=$(readlink "$VERSIONS_DIR/$name")
+  ln -sfn "$new_root" "$SYSTEM_DIR/current.tmp"
+  mv -T "$SYSTEM_DIR/current.tmp" "$SYSTEM_DIR/current"
   echo "rolled back to $name"
 }
 
