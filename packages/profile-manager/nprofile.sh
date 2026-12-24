@@ -6,6 +6,7 @@ BUILD_DIR=@buildDir@
 SYSTEM_DIR=@profileDir@
 VERSIONS_DIR="$SYSTEM_DIR/versions"
 GC_ROOT_DIR=/nix/var/nix/gcroots/auto/system
+MV=@mv@
 
 export SSL_CERT_FILE=@sslCertFile@
 export NIX_REMOTE=daemon
@@ -46,6 +47,11 @@ require_provisioned() {
   fi
 }
 
+set_current() {
+  ln -sfn "$1" "$SYSTEM_DIR/current.tmp"
+  "$MV" -T "$SYSTEM_DIR/current.tmp" "$SYSTEM_DIR/current"
+}
+
 cmd_provision() {
   mkdir -p "$GC_ROOT_DIR"
   mkdir -p "$VERSIONS_DIR"
@@ -69,8 +75,7 @@ cmd_update() {
 
   ln -sfn "$new_root" "$VERSIONS_DIR/$timestamp"
   ln -sfn "$VERSIONS_DIR/$timestamp" "$GC_ROOT_DIR/$timestamp"
-  ln -sfn "$new_root" "$SYSTEM_DIR/current.tmp"
-  mv -T "$SYSTEM_DIR/current.tmp" "$SYSTEM_DIR/current"
+  set_current "$new_root"
   ln -sfn "$SYSTEM_DIR/current" "$GC_ROOT_DIR/current"
 }
 
@@ -125,8 +130,7 @@ cmd_rollback() {
 
   local new_root
   new_root=$(readlink "$VERSIONS_DIR/$name")
-  ln -sfn "$new_root" "$SYSTEM_DIR/current.tmp"
-  mv -T "$SYSTEM_DIR/current.tmp" "$SYSTEM_DIR/current"
+  set_current "$new_root"
   echo "rolled back to $name"
 }
 
