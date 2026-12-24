@@ -13,6 +13,7 @@ pkgs.stdenv.mkDerivation {
     buildDir = pkgs.lib.escapeShellArg buildDir;
     profileDir = pkgs.lib.escapeShellArg profileDir;
     sslCertFile = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+    mv = "${pkgs.coreutils}/bin/mv";
   };
 
   installPhase = ''
